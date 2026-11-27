@@ -167,7 +167,7 @@ textarea.notes:focus,.edit-grid textarea:focus,.edit-grid input:focus{border-col
 button.row-q{background:none;border:0;padding:0;text-align:left;cursor:pointer;font:inherit;color:inherit}
 .row-head:hover .row-q{color:var(--accent)}
 .lvlseg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;flex:none}
-.lvlseg button{border:0;background:var(--card);padding:4px 10px;font-size:12px;color:var(--muted);line-height:1.4}
+.lvlseg button{border:0;background:var(--card);padding:3px 0;width:26px;text-align:center;font-size:12px;color:var(--muted);line-height:1.4}
 .lvlseg button+button{border-left:1px solid var(--line)}
 .lvlseg button:hover{color:var(--ink)}
 .lvlseg button[aria-pressed="true"]{font-weight:600}
@@ -197,7 +197,7 @@ button.row-q{background:none;border:0;padding:0;text-align:left;cursor:pointer;f
 var OWNER = "molivierbergeron", REPO = "notes", BRANCH = "main", PATH = "carnet/data.enc";
 var KEY_SS = "carnet-key-v1", UI_SS = "carnet-ui-v1", DRAFT_LS = "carnet-draft-v1", TOKEN_LS = "carnet-gh-token";
 var WPM = 150;
-var LEVELS = [["sur","Sûr",100],["haute","Élevée",80],["moy","Moyenne",50],["basse","Faible",25]];
+var LEVELS = [["haute","H",80,"Élevée"],["moy","M",50,"Moyenne"],["basse","L",25,"Faible"]];
 var Q_STATUS = [["todo","À préparer"],["wip","En cours"],["ready","Prête"]];
 var A_STATUS = [["todo","À poser"],["ready","Posée"]];
 var TAB_KEYS = ["questions","asks","terrain","pitch","fondations"];
@@ -307,15 +307,15 @@ function words(t){ var m = String(t || "").trim().match(/\S+/g); return m ? m.le
 function secs(t){ return Math.round(words(t) / WPM * 60); }
 
 /* ---------- probability levels ---------- */
-function levelOf(p){ var v = Number(p); if(p == null || p === "" || isNaN(v)) return "moy"; if(v >= 95) return "sur"; if(v >= 80) return "haute"; if(v >= 45) return "moy"; return "basse"; }
+function levelOf(p){ var v = Number(p); if(p == null || p === "" || isNaN(v)) return "moy"; if(v >= 80) return "haute"; if(v >= 45) return "moy"; return "basse"; }
 function levelLabel(k){ for(var i=0;i<LEVELS.length;i++){ if(LEVELS[i][0] === k) return LEVELS[i][1]; } return k; }
 function levelValue(k){ for(var i=0;i<LEVELS.length;i++){ if(LEVELS[i][0] === k) return LEVELS[i][2]; } return 50; }
-function isShort(it){ var k = levelOf(it.prob); return k === "sur" || k === "haute"; }
+function isShort(it){ return levelOf(it.prob) === "haute"; }
 function shortCount(){ return coll("questions").filter(isShort).length; }
 function levelSegHtml(it){
   var k = levelOf(it.prob);
   return '<span class="lvlseg" role="group" aria-label="Probabilité">' + LEVELS.map(function(l){
-    return '<button type="button" data-act="lvl" data-id="' + it.id + '" data-val="' + l[0] + '" class="lv-' + l[0] + '" aria-pressed="' + (k === l[0]) + '">' + l[1] + '</button>';
+    return '<button type="button" data-act="lvl" data-id="' + it.id + '" data-val="' + l[0] + '" class="lv-' + l[0] + '" title="' + l[3] + '" aria-label="' + l[3] + '" aria-pressed="' + (k === l[0]) + '">' + l[1] + '</button>';
   }).join("") + '</span>';
 }
 
@@ -433,7 +433,7 @@ function tabsHtml(){
 }
 function toolbarHtml(){
   var isQ = ui.tab === "questions", hasStatus = isQ || ui.tab === "asks" || ui.tab === "terrain";
-  var h = '<div class="toolbar">' + (isQ ? '<div class="seg" role="group" aria-label="Liste"><button type="button" data-act="short" data-val="0" aria-pressed="' + (!ui.short) + '">Toutes</button><button type="button" data-act="short" data-val="1" aria-pressed="' + (!!ui.short) + '">Courte liste : Sûr + Élevée <span id="shortCount">(' + shortCount() + ')</span></button></div>' : '') + '<label class="sr" for="search">Rechercher</label><input id="search" class="search" type="search" placeholder="Rechercher…" value="' + esc(ui.text) + '">';
+  var h = '<div class="toolbar">' + (isQ ? '<div class="seg" role="group" aria-label="Liste"><button type="button" data-act="short" data-val="0" aria-pressed="' + (!ui.short) + '">Toutes</button><button type="button" data-act="short" data-val="1" aria-pressed="' + (!!ui.short) + '">Courte liste : H <span id="shortCount">(' + shortCount() + ')</span></button></div>' : '') + '<label class="sr" for="search">Rechercher</label><input id="search" class="search" type="search" placeholder="Rechercher…" value="' + esc(ui.text) + '">';
   if(hasStatus){
     h += '<label class="sr" for="statusFilter">Statut</label><select id="statusFilter" class="sel"><option value="all">Tous les statuts</option>' +
       statusList(isQ ? "questions" : "asks").map(function(s){ return '<option value="' + s[0] + '"' + (ui.status === s[0] ? " selected" : "") + '>' + s[1] + '</option>'; }).join("") + '</select>';
@@ -613,7 +613,7 @@ function listHtml(){
     if(!any) h += '<p class="empty">Rien ne correspond aux filtres.</p>';
   }
   h += '<div class="legend"><span><span class="dot"></span>À préparer</span><span><span class="dot st-wip"></span>En cours</span><span><span class="dot st-ready"></span>Prête</span>';
-  h += '<span>Probabilité : touche Sûr, Élevée, Moyenne ou Faible sur la ligne. La courte liste et le mode pratique en tiennent compte.</span>';
+  h += '<span>Probabilité : touche H (élevée), M (moyenne) ou L (faible) sur la ligne. La courte liste et le mode pratique en tiennent compte.</span>';
   if(meta().legend) h += '<span>' + esc(meta().legend) + '</span>';
   return h + '</div>';
 }
