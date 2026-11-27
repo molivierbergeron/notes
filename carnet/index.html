@@ -163,6 +163,22 @@ textarea.notes:focus,.edit-grid textarea:focus,.edit-grid input:focus{border-col
   h1{font-size:20px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.row-head{cursor:pointer}
+button.row-q{background:none;border:0;padding:0;text-align:left;cursor:pointer;font:inherit;color:inherit}
+.row-head:hover .row-q{color:var(--accent)}
+.lvlseg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden;flex:none}
+.lvlseg button{border:0;background:var(--card);padding:4px 10px;font-size:12px;color:var(--muted);line-height:1.4}
+.lvlseg button+button{border-left:1px solid var(--line)}
+.lvlseg button:hover{color:var(--ink)}
+.lvlseg button[aria-pressed="true"]{font-weight:600}
+.lvlseg button.lv-sur[aria-pressed="true"]{background:var(--ok);color:var(--card)}
+.lvlseg button.lv-haute[aria-pressed="true"]{background:var(--accent);color:var(--card)}
+.lvlseg button.lv-moy[aria-pressed="true"]{background:var(--wip-soft);color:var(--ink)}
+.lvlseg button.lv-basse[aria-pressed="true"]{background:var(--paper);color:var(--ink)}
+.lvl{font-size:11.5px;padding:1px 8px;border-radius:999px;font-weight:600;white-space:nowrap}
+.lvl-sur{background:var(--ok);color:var(--card)} .lvl-haute{background:var(--accent);color:var(--card)} .lvl-moy{background:var(--wip-soft);color:var(--ink)} .lvl-basse{background:var(--paper);color:var(--muted)}
+.tag.t-r26{background:var(--ok-soft);color:var(--ink)}
+@media (max-width:900px){.row-head{grid-template-columns:14px 1fr}.row-meta{grid-column:2;justify-content:flex-start}}
 </style>
 </head>
 <body>
@@ -181,6 +197,7 @@ textarea.notes:focus,.edit-grid textarea:focus,.edit-grid input:focus{border-col
 var OWNER = "molivierbergeron", REPO = "notes", BRANCH = "main", PATH = "carnet/data.enc";
 var KEY_SS = "carnet-key-v1", UI_SS = "carnet-ui-v1", DRAFT_LS = "carnet-draft-v1", TOKEN_LS = "carnet-gh-token";
 var WPM = 150;
+var LEVELS = [["sur","Sûr",100],["haute","Élevée",80],["moy","Moyenne",50],["basse","Faible",25]];
 var Q_STATUS = [["todo","À préparer"],["wip","En cours"],["ready","Prête"]];
 var A_STATUS = [["todo","À poser"],["ready","Posée"]];
 var TAB_KEYS = ["questions","asks","terrain","pitch","fondations"];
@@ -188,7 +205,7 @@ var enc = new TextEncoder(), dec = new TextDecoder();
 var root = document.getElementById("root");
 
 var file = null, fileSha = null, key = null, state = null, baseUpdated = null;
-var ui = {tab:"questions", open:{}, edit:{}, text:"", src:{}, status:"all", sort:"cat"};
+var ui = {tab:"questions", open:{}, edit:{}, text:"", src:{}, status:"all", sort:"cat", short:false};
 var confirmDel = null, dirty = false, saving = false, pendingDraft = null, draftTimer = null, toastTimer = null;
 var practice = null, rehearse = null;
 
@@ -254,10 +271,12 @@ function showLockError(m){ var e = document.getElementById("lockErr"); if(e) e.t
 async function openWith(k){
   var txt = await decryptStr(k, file.iv, file.ct);
   key = k; state = JSON.parse(txt); baseUpdated = state.updated;
+  var migAdded = migrate(state);
   try { var raw = await crypto.subtle.exportKey("raw", k); sset("s", KEY_SS, {salt:file.salt, k:b64(raw)}); } catch(e){}
   await checkDraft();
   restoreUi();
   render();
+  if(migAdded){ dirty = true; renderSaveBar(); saveDraft(); toast("Questions posées à Raluca ajoutées. Synchronise pour les garder sur GitHub."); }
   if(ui.scroll){ var y = ui.scroll; setTimeout(function(){ window.scrollTo(0, y); }, 0); }
 }
 async function checkDraft(){
@@ -287,12 +306,63 @@ function newId(p){ return p + Date.now().toString(36) + Math.floor(Math.random()
 function words(t){ var m = String(t || "").trim().match(/\S+/g); return m ? m.length : 0; }
 function secs(t){ return Math.round(words(t) / WPM * 60); }
 
+/* ---------- probability levels ---------- */
+function levelOf(p){ var v = Number(p); if(p == null || p === "" || isNaN(v)) return "moy"; if(v >= 95) return "sur"; if(v >= 80) return "haute"; if(v >= 45) return "moy"; return "basse"; }
+function levelLabel(k){ for(var i=0;i<LEVELS.length;i++){ if(LEVELS[i][0] === k) return LEVELS[i][1]; } return k; }
+function levelValue(k){ for(var i=0;i<LEVELS.length;i++){ if(LEVELS[i][0] === k) return LEVELS[i][2]; } return 50; }
+function isShort(it){ var k = levelOf(it.prob); return k === "sur" || k === "haute"; }
+function shortCount(){ return coll("questions").filter(isShort).length; }
+function levelSegHtml(it){
+  var k = levelOf(it.prob);
+  return '<span class="lvlseg" role="group" aria-label="Probabilité">' + LEVELS.map(function(l){
+    return '<button type="button" data-act="lvl" data-id="' + it.id + '" data-val="' + l[0] + '" class="lv-' + l[0] + '" aria-pressed="' + (k === l[0]) + '">' + l[1] + '</button>';
+  }).join("") + '</span>';
+}
+
+/* ---------- one-time additions: questions posées à Raluca (2026) ---------- */
+var MIG_ID = "r26-raluca-2026-11";
+var R26_TAG = ["q01","q08","q14","q25"];
+var R26_NEW = [
+  {id:"q56", g:"vis", q:"Comment vois-tu l'avenir avec l'IA ?", tested:"Ta vision au-delà du portefeuille : produit, métier et organisation.",
+   reco:"Pour les clients : des expériences qui anticipent les besoins au lieu d'y réagir\nPour nos équipes : l'IA change la discovery, le prototypage et l'analyse\nPour l'organisation : la valeur vient de repenser le travail, pas seulement de l'outil\nDes garde-fous dès le départ : confiance, transparence, humain dans la boucle"},
+  {id:"q54", g:"exe", q:"Tu as présenté des résultats au panel, puis tu réalises que tu as partagé les mauvaises données. Que fais-tu ?", tested:"L'imputabilité quand l'erreur est la tienne, et la vitesse à la corriger.",
+   reco:"Corriger vite, avant qu'une décision soit prise sur ces chiffres\nDire clairement l'erreur, les bons chiffres et ce qui change dans la conclusion\nAssumer, sans chercher de coupable dans l'équipe\nTrouver la cause et ajouter une vérification pour que ça ne se reproduise pas"},
+  {id:"q57", g:"lea", q:"La différence entre un directeur et un IC", tested:"Ta compréhension du saut de rôle.",
+   reco:"Un IC livre par son propre travail ; un directeur livre à travers les autres\nLe directeur clarifie le pourquoi et le quoi, et laisse le comment à l'équipe\nSon succès se mesure à celui de son équipe : développer, aligner, lever les obstacles\nIl porte les arbitrages : priorités, ressources, relations avec les partenaires"},
+  {id:"q53", g:"lea", q:"Tu dois fermer (sunset) toute la pratique BA. Comment t'y prends-tu ?", tested:"Mener un changement difficile qui touche des gens, avec clarté et humanité.",
+   reco:"Clarifier d'abord le pourquoi, et qui fera ce travail demain\nLes gens avant le processus : annoncer en personne, avec les RH, avant toute communication large\nUn plan pour chaque personne : réaffectation, développement vers PM ou données, ou accompagnement\nUne transition par étapes, sans trou dans les équipes\nSuivre l'impact : livraisons, engagement, départs non voulus"},
+  {id:"q55", g:"col", q:"Sens-tu que la collaboration avec Plateformes est tendue ? Pourquoi ?", tested:"Ta lecture des relations entre portefeuilles, sans blâmer personne.",
+   reco:"Nommer la tension sans blâmer : des priorités et des échéanciers mal alignés\nLa cause est souvent structurelle : dépendances découvertes tard, objectifs différents\nCe que je ferais : feuilles de route partagées tôt, dépendances explicites, une cadence régulière entre DP\nJ'ai vu les deux côtés : j'ai travaillé aux plateformes (unification Web et mobile)"}
+];
+function migrate(s){
+  if(!s || !Array.isArray(s.questions)) return 0;
+  s.meta = s.meta || {};
+  var done = s.meta.migrations || [];
+  if(done.indexOf(MIG_ID) >= 0) return 0;
+  var changed = 0, added = 0;
+  s.meta.sources = s.meta.sources || {};
+  if(!s.meta.sources.r26){ s.meta.sources.r26 = "Posée à Raluca (2026)"; changed++; }
+  s.questions.forEach(function(it){
+    if(R26_TAG.indexOf(it.id) >= 0){ it.src = it.src || []; if(it.src.indexOf("r26") < 0){ it.src.push("r26"); changed++; } }
+  });
+  R26_NEW.forEach(function(n){
+    var exists = s.questions.some(function(it){ return it.id === n.id || String(it.q).trim() === n.q; });
+    if(exists) return;
+    var hasGroup = (s.groups || []).some(function(g){ return g.k === n.g; });
+    s.questions.push({id:n.id, g:hasGroup ? n.g : ((s.groups && s.groups[0] && s.groups[0].k) || n.g), q:n.q, src:["r26"], prob:80, tested:n.tested, angle:"", notes:"", status:"todo", reco:n.reco});
+    added++; changed++;
+  });
+  if(!changed) return 0;
+  s.meta.migrations = done.concat([MIG_ID]);
+  return Math.max(added, 1);
+}
+
 function restoreUi(){
   var s = sget("s", UI_SS);
-  if(s){ ui.tab = s.tab || ui.tab; ui.open = s.open || {}; ui.text = s.text || ""; ui.src = s.src || {}; ui.status = s.status || "all"; ui.sort = s.sort || "cat"; ui.scroll = s.scroll || 0; }
+  if(s){ ui.tab = s.tab || ui.tab; ui.open = s.open || {}; ui.text = s.text || ""; ui.src = s.src || {}; ui.status = s.status || "all"; ui.sort = s.sort || "cat"; ui.short = !!s.short; ui.scroll = s.scroll || 0; }
   var h = (location.hash || "").replace("#", ""); if(TAB_KEYS.indexOf(h) >= 0) ui.tab = h;
 }
-function stashUi(){ sset("s", UI_SS, {tab:ui.tab, open:ui.open, text:ui.text, src:ui.src, status:ui.status, sort:ui.sort, scroll:window.scrollY}); }
+function stashUi(){ sset("s", UI_SS, {tab:ui.tab, open:ui.open, text:ui.text, src:ui.src, status:ui.status, sort:ui.sort, short:ui.short, scroll:window.scrollY}); }
 
 /* ---------- draft and sync ---------- */
 function markDirty(){ if(!dirty){ dirty = true; renderSaveBar(); } clearTimeout(draftTimer); draftTimer = setTimeout(saveDraft, 700); }
@@ -341,6 +411,7 @@ function matches(it, n){
   if(n === "questions"){
     var active = Object.keys(ui.src).filter(function(k){ return ui.src[k]; });
     if(active.length && !(it.src || []).some(function(s){ return active.indexOf(s) >= 0; })) return false;
+    if(ui.short && !isShort(it)) return false;
   }
   if(ui.status !== "all" && (n === "questions" || n === "asks" || n === "terrain") && it.status !== ui.status) return false;
   return true;
@@ -362,7 +433,7 @@ function tabsHtml(){
 }
 function toolbarHtml(){
   var isQ = ui.tab === "questions", hasStatus = isQ || ui.tab === "asks" || ui.tab === "terrain";
-  var h = '<div class="toolbar"><label class="sr" for="search">Rechercher</label><input id="search" class="search" type="search" placeholder="Rechercher…" value="' + esc(ui.text) + '">';
+  var h = '<div class="toolbar">' + (isQ ? '<div class="seg" role="group" aria-label="Liste"><button type="button" data-act="short" data-val="0" aria-pressed="' + (!ui.short) + '">Toutes</button><button type="button" data-act="short" data-val="1" aria-pressed="' + (!!ui.short) + '">Courte liste : Sûr + Élevée <span id="shortCount">(' + shortCount() + ')</span></button></div>' : '') + '<label class="sr" for="search">Rechercher</label><input id="search" class="search" type="search" placeholder="Rechercher…" value="' + esc(ui.text) + '">';
   if(hasStatus){
     h += '<label class="sr" for="statusFilter">Statut</label><select id="statusFilter" class="sel"><option value="all">Tous les statuts</option>' +
       statusList(isQ ? "questions" : "asks").map(function(s){ return '<option value="' + s[0] + '"' + (ui.status === s[0] ? " selected" : "") + '>' + s[1] + '</option>'; }).join("") + '</select>';
@@ -386,8 +457,8 @@ function toolbarHtml(){
 function tagsHtml(it){ return (it.src || []).map(function(s){ return '<span class="tag t-' + esc(s) + '">' + esc(srcLabel(s)) + '</span>'; }).join(""); }
 function probHtml(p){
   if(p == null || p === "") return "";
-  var v = Math.max(0, Math.min(100, Number(p) || 0));
-  return '<span class="prob" title="Probabilité estimée"><i><b style="width:' + v + '%"></b></i>' + v + ' %</span>';
+  var k = levelOf(p);
+  return '<span class="lvl lvl-' + k + '">' + esc(levelLabel(k)) + '</span>';
 }
 function recoLines(it){ return String(it.reco || "").split("\n").map(function(s){ return s.trim(); }).filter(Boolean); }
 function routeLine(line, f){ var m = f === "fr" && /^EN\s*:\s*/.exec(line); return m ? {f:"en", l:line.slice(m[0].length).replace(/^"|"$/g, "")} : {f:f || "notes", l:line}; }
@@ -437,14 +508,14 @@ function rowHtml(it, n, showGroup){
   var open = !!ui.open[it.id], edit = !!ui.edit[it.id];
   var notesLabel = n === "questions" ? "Messages clés" : (n === "asks" ? "Sa réponse" : "Ce que j'ai appris");
   var testedLabel = n === "questions" ? "Ce qui est testé" : "Ce que ça t'apprend";
-  var h = '<article class="row"><button type="button" class="row-head" data-act="toggle" data-id="' + it.id + '" aria-expanded="' + open + '">';
-  h += '<span class="dot st-' + esc(it.status) + '" title="' + esc(statusLabel(n, it.status)) + '"></span><span class="row-q">' + esc(it.q) + '</span><span class="row-meta">';
+  var h = '<article class="row"><div class="row-head" data-act="toggle" data-id="' + it.id + '">';
+  h += '<span class="dot st-' + esc(it.status) + '" title="' + esc(statusLabel(n, it.status)) + '"></span><button type="button" class="row-q" data-act="toggle" data-id="' + it.id + '" aria-expanded="' + open + '">' + esc(it.q) + '</button><span class="row-meta">';
   if(showGroup) h += '<span class="grp-label">' + esc(groupName(it.g)) + '</span>';
   if(n === "questions") h += tagsHtml(it);
   if(it.notes && it.notes.trim()) h += '<span class="has-notes">' + (n === "questions" ? "mes messages" : "notes") + '</span>';
   else if(n === "questions" && it.reco && it.reco.trim()) h += '<span class="has-reco">recommandé</span>';
-  if(n === "questions") h += probHtml(it.prob);
-  h += '</span></button>';
+  if(n === "questions") h += levelSegHtml(it);
+  h += '</span></div>';
   if(open){
     h += '<div class="row-body">';
     if(edit){
@@ -530,7 +601,7 @@ function listHtml(){
     qs = qs.slice().sort(function(a,b){ return (Number(b.prob)||0) - (Number(a.prob)||0); });
     h += '<section class="group"><div class="list">' + (qs.length ? qs.map(function(it){ return rowHtml(it, n, true); }).join("") : '<p class="empty">Rien ne correspond aux filtres.</p>') + '</div></section>';
   } else {
-    var filtering = ui.text || ui.status !== "all" || Object.keys(ui.src).some(function(k){ return ui.src[k]; }), any = false;
+    var filtering = ui.text || ui.short || ui.status !== "all" || Object.keys(ui.src).some(function(k){ return ui.src[k]; }), any = false;
     state.groups.forEach(function(g){
       var items = qs.filter(function(it){ return it.g === g.k; });
       if(!items.length && filtering) return;
@@ -542,6 +613,7 @@ function listHtml(){
     if(!any) h += '<p class="empty">Rien ne correspond aux filtres.</p>';
   }
   h += '<div class="legend"><span><span class="dot"></span>À préparer</span><span><span class="dot st-wip"></span>En cours</span><span><span class="dot st-ready"></span>Prête</span>';
+  h += '<span>Probabilité : touche Sûr, Élevée, Moyenne ou Faible sur la ligne. La courte liste et le mode pratique en tiennent compte.</span>';
   if(meta().legend) h += '<span>' + esc(meta().legend) + '</span>';
   return h + '</div>';
 }
@@ -599,7 +671,7 @@ function toMarkdown(){
     var items = coll("questions").filter(function(it){ return it.g === g.k; }); if(!items.length) return;
     o.push("### " + g.name, "");
     items.forEach(function(it){
-      o.push("#### " + it.q, "", "*" + statusLabel("questions", it.status) + (it.prob != null ? " · " + it.prob + " %" : "") + " · " + (it.src || []).map(srcLabel).join(", ") + "*", "");
+      o.push("#### " + it.q, "", "*" + statusLabel("questions", it.status) + " · " + levelLabel(levelOf(it.prob)) + " · " + (it.src || []).map(srcLabel).join(", ") + "*", "");
       var n = mdNotes(it.notes); if(n) o.push("**Mes messages clés**", "", n, "");
       var rn = mdNotes(it.reco); if(rn) o.push("**Recommandé par Claude**", "", rn, "");
       if(it.tested) o.push("- *Ce qui est testé :* " + it.tested);
@@ -671,6 +743,15 @@ root.addEventListener("click", function(ev){
   if(act === "modal-close"){ closeModal(); return; }
   if(act === "tab"){ ui.tab = el.getAttribute("data-tab"); ui.status = "all"; confirmDel = null; try { history.replaceState(null, "", "#" + ui.tab); } catch(e){} render(); window.scrollTo(0,0); return; }
   if(act === "toggle"){ if(ui.open[id]) delete ui.open[id]; else ui.open[id] = true; confirmDel = null; renderList(); if(ui.open[id]){ var ta = document.getElementById("n-" + id); if(ta) ta.focus({preventScroll:true}); } return; }
+  if(act === "lvl"){
+    var li = findItem("questions", id); if(!li) return;
+    var lk = el.getAttribute("data-val");
+    if(levelOf(li.prob) !== lk){ li.prob = levelValue(lk); markDirty(); }
+    renderList();
+    var sc = document.getElementById("shortCount"); if(sc) sc.textContent = "(" + shortCount() + ")";
+    return;
+  }
+  if(act === "short"){ ui.short = el.getAttribute("data-val") === "1"; render(); return; }
   if(act === "status"){ var it = findItem(n, id); if(it){ it.status = el.getAttribute("data-val"); markDirty(); renderList(); renderHeaderProgress(); } return; }
   if(act === "edit"){ if(ui.edit[id]) delete ui.edit[id]; else ui.edit[id] = true; renderList(); return; }
   if(act === "del"){
@@ -736,7 +817,7 @@ root.addEventListener("click", function(ev){
   if(act === "p-reveal"){ practice.reveal = true; renderPractice(); return; }
   if(act === "p-ready"){ var pi = findItem("questions", practice.id); if(pi){ pi.status = "ready"; markDirty(); renderList(); renderHeaderProgress(); } startPractice(); return; }
   if(act === "rehearse"){ startRehearse(id, el.getAttribute("data-lang")); return; }
-  if(act === "draft-restore"){ state = pendingDraft.state; pendingDraft = null; dirty = true; render(); toast("Brouillon restauré. Synchronise pour l'envoyer sur GitHub."); return; }
+  if(act === "draft-restore"){ state = pendingDraft.state; migrate(state); pendingDraft = null; dirty = true; render(); toast("Brouillon restauré. Synchronise pour l'envoyer sur GitHub."); return; }
   if(act === "draft-dismiss"){ pendingDraft = null; sdel("l", DRAFT_LS); render(); return; }
 });
 root.addEventListener("input", function(ev){
